@@ -1,0 +1,46 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+// Print raw + gzipped size of a file. Used by size-* tasks.
+// Usage: moon run tools/size-bytes.mbtx -- <path>
+
+///|
+fn main {
+  let args = @env.args()
+  if args.length() < 2 {
+    @stdio.stderr.text.write("usage: tools/size-bytes.mbtx <file>\n")
+    @env.exit(1)
+  }
+  let file = args[1]
+  let is_regular = if @fs.exists(file) {
+    let k = @fs.kind(file) catch { _ => @fs.FileKind::Unknown }
+    k == @fs.FileKind::Regular
+  } else {
+    false
+  }
+  if !is_regular {
+    @stdio.stderr.text.write("file not found: \{file}\n")
+    @env.exit(1)
+  }
+  let resolved = @fs.realpath(file)
+  let raw_bytes = @fs.file_size(resolved)
+  let gz = @process.run("gzip", ["-c", file], stdout=Collect, stderr=Inherit, accepted_exit_code=fn(
+    _,
+  ) {
+    true
+  })
+  if gz.exit_code != 0 {
+    @env.exit(gz.exit_code)
+  }
+  let gzip_bytes = gz.stdout_binary().length()
+  println("file=\{file}")
+  println("raw_bytes=\{raw_bytes}")
+  println("gzip_bytes=\{gzip_bytes}")
+}

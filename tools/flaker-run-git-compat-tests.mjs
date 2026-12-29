@@ -75,7 +75,7 @@ function maybeGettextEnv() {
 }
 
 function ensurePrepared() {
-  const patch = run("bash", ["tools/apply-git-test-patches.sh"]);
+  const patch = run("moon", ["run", "tools/apply-git-test-patches.mbtx"]);
   ensureOk(patch, "apply-git-test-patches");
 
   const shimMoon = join(root, "tools/git-shim/moon");

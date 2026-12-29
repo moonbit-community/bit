@@ -48,9 +48,9 @@ local checkNative: Task = new {
 local checkLayers: Task = new {
   name = "check:layers"
   description = "Validate the package layering graph"
-  cmd = "node tools/check-layers.mjs"
+  cmd = "moon run tools/check-layers.mbtx"
   inputs {
-    "tools/check-layers.mjs"
+    "tools/check-layers.mbtx"
     "modules/**/moon.pkg"
     "modules/**/moon.pkg.json"
   }
@@ -59,10 +59,10 @@ local checkLayers: Task = new {
 local checkGuards: Task = new {
   name = "check:guards"
   description = "Layer-boundary guards (runtime/storage_runtime)"
-  cmd = "tools/check-layer-guards.sh"
+  cmd = "moon run tools/check-layer-guards.mbtx"
   inputs {
     "modules/**/*.mbt"
-    "tools/check-layer-guards.sh"
+    "tools/check-layer-guards.mbtx"
   }
 }
 
@@ -77,7 +77,7 @@ local check: Task = new {
 local build: Task = new {
   name = "build"
   description = "Native release build; stages bit binary for the git-shim harness"
-  cmd = "tools/build-bit-native.sh"
+  cmd = "moon run tools/build-bit-native.mbtx"
   inputs = moonbitSources
   outputs {
     "_build/native/release/build/mizchi/bit/bit.exe"
@@ -213,21 +213,21 @@ local verifyJsLibTreeshake: Task = new {
 local sizeJsLib: Task = new {
   name = "size-js-lib"
   description = "Report raw + gzip size of the JS lib"
-  cmd = "tools/size-bytes.sh _build/js/release/build/mizchi/bit_lib/bit_lib.js"
+  cmd = "moon run tools/size-bytes.mbtx -- _build/js/release/build/mizchi/bit_lib/bit_lib.js"
   deps { buildJsLib }
 }
 
 local sizeJsLibMinimalBundle: Task = new {
   name = "size-js-lib-minimal-bundle"
   description = "Report raw + gzip size of the minimal bundle"
-  cmd = "tools/size-bytes.sh target/lib-js-minimal.bundle.mjs"
+  cmd = "moon run tools/size-bytes.mbtx -- target/lib-js-minimal.bundle.mjs"
   deps { bundleJsLibMinimal }
 }
 
 local sizeJsLibGitOpsBundle: Task = new {
   name = "size-js-lib-git-ops-bundle"
   description = "Report raw + gzip size of the git-ops bundle"
-  cmd = "tools/size-bytes.sh target/lib-js-git-ops.bundle.mjs"
+  cmd = "moon run tools/size-bytes.mbtx -- target/lib-js-git-ops.bundle.mjs"
   deps { bundleJsLibGitOps }
 }
 
@@ -263,14 +263,14 @@ local buildDocsPlayground: Task = new {
 local buildPagesDemo: Task = new {
   name = "build-pages-demo"
   description = "Stage the GitHub Pages demo artifact under target/pages/"
-  cmd = "tools/build-pages-demo.sh"
+  cmd = "moon run tools/build-pages-demo.mbtx"
   deps { buildDocsDemo; buildDocsPlayground }
 }
 
 local sizePagesDemo: Task = new {
   name = "size-pages-demo"
   description = "Report raw + gzip size of the GitHub Pages demo bundle"
-  cmd = "tools/size-bytes.sh target/pages/app.js"
+  cmd = "moon run tools/size-bytes.mbtx -- target/pages/app.js"
   deps { buildPagesDemo }
 }
 
@@ -289,6 +289,7 @@ local test: Task = new {
     "moon.work"
     "Test.pkl"
     "pkspec/**/*.pkl"
+    "tools/**/*.mbtx"
     "tools/**/*.mjs"
     "tools/**/*.sh"
   }
@@ -356,7 +357,7 @@ local testDistributed: Task = new {
 local compatTable: Task = new {
   name = "compat-table"
   description = "Generate the compatibility table from the allowlist"
-  cmd = "bash tools/generate-compat-table.sh"
+  cmd = "moon run tools/generate-compat-table.mbtx"
 }
 
 local compatRandomRun: Task = new {
@@ -371,15 +372,15 @@ local compatRandomRun: Task = new {
 //   tools/compat-random-dispatch.sh  [shards] [ratio] [target_shard] [seed]
 //   tools/compat-random-notify.sh    [summary] [matrix]
 //   tools/flaker-cli-wrapper.mjs ...
-//   tools/update-git-test-runtime-seconds.py ...
+//   moon run tools/update-git-test-runtime-seconds.mbtx -- ...
 //   tools/git-t-one.sh <test_file>
 //   tools/git-t-one-no-real-git.sh <test_file>
 //   tools/git-t-one-remote.sh <test_file>
 //   tools/git-t-one-random.sh <test_file>
 //   tools/git-t-full.sh <test_file>
 //   tools/compare-real-git.sh [REPO_URL=...]
-//   tools/bench-save.sh <name>
-//   tools/bench-compare.sh <args>
+//   moon run tools/bench-save.mbtx -- <name>
+//   moon run tools/bench-compare.mbtx -- <args>
 
 // -- affected-test selection ----------------------------------------------
 
@@ -395,7 +396,7 @@ local gitT: Task = new {
   name = "git-t"
   description = "Run Git's upstream test suite (submodule at third_party/git)"
   cmd = #"""
-    tools/apply-git-test-patches.sh
+    moon run tools/apply-git-test-patches.mbtx
     tools/run-git-test.sh
     """#
   deps { build }
@@ -405,7 +406,7 @@ local gitTPack: Task = new {
   name = "git-t-pack"
   description = "Run pack-related upstream tests"
   cmd = #"""
-    tools/apply-git-test-patches.sh
+    moon run tools/apply-git-test-patches.mbtx
     tools/run-git-test.sh T='t5300-pack-object.sh t5302-pack-index.sh t5303-pack-corruption-resilience.sh t5315-pack-objects-compression.sh t5316-pack-delta-depth.sh t5351-unpack-large-objects.sh'
     """#
   deps { build }
@@ -415,7 +416,7 @@ local gitTPackMore: Task = new {
   name = "git-t-pack-more"
   description = "Run a broader pack/idx/bitmap test set"
   cmd = #"""
-    tools/apply-git-test-patches.sh
+    moon run tools/apply-git-test-patches.mbtx
     tools/run-git-test.sh T='t5300-pack-object.sh t5302-pack-index.sh t5303-pack-corruption-resilience.sh t5306-pack-nobase.sh t5307-pack-missing-commit.sh t5308-pack-detect-duplicates.sh t5309-pack-delta-cycles.sh t5310-pack-bitmaps.sh t5311-pack-bitmaps-shallow.sh t5313-pack-bounds-checks.sh t5314-pack-cycle-detection.sh t5315-pack-objects-compression.sh t5316-pack-delta-depth.sh t5319-multi-pack-index.sh t5321-pack-large-objects.sh t5326-multi-pack-bitmaps.sh t5327-multi-pack-bitmaps-rev.sh t5329-pack-objects-cruft.sh t5331-pack-objects-stdin.sh t5332-multi-pack-reuse.sh t5334-incremental-multi-pack-index.sh t5351-unpack-large-objects.sh'
     """#
   deps { build }
@@ -425,7 +426,7 @@ local gitTHard: Task = new {
   name = "git-t-hard"
   description = "Run protocol/fetch/push logic-heavy tests"
   cmd = #"""
-    tools/apply-git-test-patches.sh
+    moon run tools/apply-git-test-patches.mbtx
     tools/run-git-test.sh T='t5500-fetch-pack.sh t5504-fetch-receive-strict.sh t5512-ls-remote.sh t5515-fetch-merge-logic.sh t5516-fetch-push.sh t5528-push-default.sh t5529-push-errors.sh t5533-push-cas.sh t5535-fetch-push-symref.sh t5537-fetch-shallow.sh t5538-push-shallow.sh t5700-protocol-v1.sh t5702-protocol-v2.sh t5703-upload-pack-ref-in-want.sh t5704-protocol-violations.sh t5705-session-id-in-capabilities.sh'
     """#
   deps { build }
@@ -435,7 +436,7 @@ local gitTHardMore: Task = new {
   name = "git-t-hard-more"
   description = "Run additional fetch/push edge cases"
   cmd = #"""
-    tools/apply-git-test-patches.sh
+    moon run tools/apply-git-test-patches.mbtx
     tools/run-git-test.sh T='t5510-fetch.sh t5511-refspec.sh t5513-fetch-track.sh t5514-fetch-multiple.sh t5518-fetch-exit-status.sh t5525-fetch-tagopt.sh t5527-fetch-odd-refs.sh t5530-upload-pack-error.sh t5536-fetch-conflicts.sh t5539-fetch-http-shallow.sh'
     """#
   deps { build }
@@ -445,7 +446,7 @@ local gitTProtoMore: Task = new {
   name = "git-t-proto-more"
   description = "Run remaining protocol v2 bundle-uri and serve tests"
   cmd = #"""
-    tools/apply-git-test-patches.sh
+    moon run tools/apply-git-test-patches.mbtx
     tools/run-git-test.sh T='t5701-git-serve.sh t5710-promisor-remote-capability.sh t5730-protocol-v2-bundle-uri-file.sh t5731-protocol-v2-bundle-uri-git.sh t5732-protocol-v2-bundle-uri-http.sh t5750-bundle-uri-parse.sh'
     """#
   deps { build }
@@ -582,14 +583,14 @@ local clean: Task = new {
   description = "Clean build artifacts"
   cmd = #"""
     moon clean
-    bash tools/clean-git-test-artifacts.sh
+    moon run tools/clean-git-test-artifacts.mbtx
     """#
 }
 
 local install: Task = new {
   name = "install"
   description = "Install bit to ~/.moon/bin"
-  cmd = "tools/install-bit.sh"
+  cmd = "moon run tools/install-bit.mbtx"
 }
 
 local uninstall: Task = new {
@@ -610,7 +611,7 @@ local playgroundInstall: Task = new {
 local playgroundDev: Task = new {
   name = "playground-dev"
   description = "Build the JS lib and boot the Vite playground"
-  cmd = "tools/playground-dev.sh"
+  cmd = "moon run tools/playground-dev.mbtx"
 }
 
 local releaseCheck: Task = new {

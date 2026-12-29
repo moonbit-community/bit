@@ -1,0 +1,67 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+// Apply local patches in tools/git-patches/*.patch to third_party/git.
+// Usage: moon run tools/apply-git-test-patches.mbtx
+
+///|
+fn main {
+  let patch_dir = "tools/git-patches"
+  let repo = "third_party/git"
+  let dir_exists = @fs.exists(patch_dir) &&
+    (@fs.kind(patch_dir) catch { _ => @fs.FileKind::Unknown }) ==
+    @fs.FileKind::Directory
+  if !dir_exists {
+    return
+  }
+
+  let entries = @fs.readdir(patch_dir, sort=true)
+  for name in entries {
+    if !name.has_suffix(".patch") {
+      continue
+    }
+    let rel_patch = patch_dir + "/" + name
+    let abs_patch = @fs.realpath(rel_patch)
+    let rev_check = @process.run(
+      "git",
+      ["-C", repo, "apply", "--reverse", "--check", abs_patch],
+      stdout=Discard,
+      stderr=Discard,
+      accepted_exit_code=fn(_) { true },
+    )
+    if rev_check.exit_code == 0 {
+      println("git test patch already applied: \{name}")
+      continue
+    }
+    let fwd_check = @process.run(
+      "git",
+      ["-C", repo, "apply", "--check", abs_patch],
+      stdout=Discard,
+      stderr=Discard,
+      accepted_exit_code=fn(_) { true },
+    )
+    if fwd_check.exit_code == 0 {
+      let apply = @process.run(
+        "git",
+        ["-C", repo, "apply", "--whitespace=nowarn", abs_patch],
+        stdout=Inherit,
+        stderr=Inherit,
+        accepted_exit_code=fn(_) { true },
+      )
+      if apply.exit_code != 0 {
+        @env.exit(apply.exit_code)
+      }
+      println("applied git test patch: \{name}")
+      continue
+    }
+    @stdio.stderr.text.write("git test patch failed to apply: \{abs_patch}\n")
+    @env.exit(1)
+  }
+}

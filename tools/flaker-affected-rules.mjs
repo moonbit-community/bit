@@ -36,7 +36,7 @@ export const GIT_COMPAT_AFFECTED_RULES = [
       "modules/bit/cmd/bit/fallback*.mbt",
       "tools/git-shim/**",
       "tools/run-git-test.sh",
-      "tools/apply-git-test-patches.sh",
+      "tools/apply-git-test-patches.mbtx",
       "tools/select-git-tests.sh",
       "tools/flaker-run-git-compat-tests.mjs",
     ],

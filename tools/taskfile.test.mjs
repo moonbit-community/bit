@@ -82,10 +82,14 @@ test("layer guard rejects filesystem access in the extracted runtime module", ()
     const source = path.join(root, "modules/bit_runtime/src");
     mkdirSync(source, { recursive: true });
     writeFileSync(path.join(source, "runtime.mbt"), "OsFs::new()\n");
-    const result = spawnSync("bash", [path.resolve("tools/check-layer-guards.sh")], {
-      cwd: root,
-      encoding: "utf8",
-    });
+    const result = spawnSync(
+      "moon",
+      ["run", path.resolve("tools/check-layer-guards.mbtx")],
+      {
+        cwd: root,
+        encoding: "utf8",
+      },
+    );
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stdout, /runtime layer must not use OsFs/);
   } finally {

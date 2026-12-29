@@ -1,0 +1,62 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+// Static guards enforced by `pkf run check` after type-checks succeed.
+// Usage: moon run tools/check-layer-guards.mbtx
+
+///|
+async fn walk_files(dir : String, out : Array[String]) -> Unit {
+  if !@fs.exists(dir) {
+    return
+  }
+  let entries = @fs.readdir(dir, sort=true)
+  for name in entries {
+    if name == ".git" || name == "_build" || name == ".mooncakes" {
+      continue
+    }
+    let full = dir + "/" + name
+    let k = @fs.kind(full) catch { _ => continue }
+    if k == @fs.FileKind::Directory {
+      walk_files(full, out)
+    } else if k == @fs.FileKind::Regular {
+      out.push(full)
+    }
+  }
+}
+
+///|
+fn main {
+  let runtime_files : Array[String] = []
+  walk_files("modules/bit_runtime/src", runtime_files)
+  for file in runtime_files {
+    let text = @fs.read_text(file) catch { _ => continue }
+    if text.contains("OsFs::new") || text.contains("@process.run") {
+      println("runtime layer must not use OsFs::new or @process.run")
+      @env.exit(1)
+    }
+  }
+
+  let excluded : Array[String] = [
+    "modules/bit/cmd/bit/storage_runtime.mbt", "modules/bit/cmd/bit/storage_runtime_wbtest.mbt",
+    "modules/bit/cmd/bit/pkg.generated.mbti",
+  ]
+  let module_files : Array[String] = []
+  walk_files("modules", module_files)
+  for file in module_files {
+    if excluded.contains(file) {
+      continue
+    }
+    let text = @fs.read_text(file) catch { _ => continue }
+    if text.contains("run_storage_command_by_name(") {
+      println(
+        "run_storage_command_by_name is only allowed in cmd storage_runtime boundary/wbtests",
+      )
+      @env.exit(1)
+    }
+  }
+}

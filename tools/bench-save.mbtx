@@ -1,0 +1,119 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+// Save benchmark results from stdin (moon bench output) to .bench-results/<name>.json
+// Usage: moon bench --target native 2>&1 | moon run tools/bench-save.mbtx -- <name>
+
+///|
+fn is_ws(ch : UInt16) -> Bool {
+  ch == ' ' || ch == '\t'
+}
+
+///|
+fn parse_bench_line(raw : String) -> (String, Int64)? {
+  let line = raw.trim().to_owned()
+  if !line.has_prefix("bench") || line.length() <= 5 {
+    return None
+  }
+  if !is_ws(line.code_unit_at(5)) {
+    return None
+  }
+  let rest = line
+    .unsafe_substring(start=5, end=line.length())
+    .trim_start()
+    .to_owned()
+  let mut search_from = 0
+  while search_from < rest.length() {
+    let slice = rest.unsafe_substring(start=search_from, end=rest.length())
+    let rel_idx = match slice.find("...") {
+      Some(i) => i
+      None => return None
+    }
+    let dots_idx = search_from + rel_idx
+    search_from = dots_idx + 1
+    if dots_idx == 0 || dots_idx + 3 >= rest.length() {
+      continue
+    }
+    if !is_ws(rest.code_unit_at(dots_idx - 1)) ||
+      !is_ws(rest.code_unit_at(dots_idx + 3)) {
+      continue
+    }
+    let name = rest
+      .unsafe_substring(start=0, end=dots_idx)
+      .trim_end()
+      .to_owned()
+    if name.length() == 0 {
+      continue
+    }
+    let tail = rest
+      .unsafe_substring(start=dots_idx + 3, end=rest.length())
+      .trim_start()
+      .to_owned()
+    let mut num_end = 0
+    while num_end < tail.length() {
+      let ch = tail.code_unit_at(num_end)
+      if (ch >= '0' && ch <= '9') || ch == ',' {
+        num_end += 1
+      } else {
+        break
+      }
+    }
+    if num_end == 0 || num_end >= tail.length() {
+      continue
+    }
+    if !is_ws(tail.code_unit_at(num_end)) {
+      continue
+    }
+    let unit_part = tail.unsafe_substring(start=num_end, end=tail.length())
+    if !unit_part.trim_start().has_prefix("ns/iter") {
+      continue
+    }
+    let num_raw = tail
+      .unsafe_substring(start=0, end=num_end)
+      .replace_all(old=",", new="")
+    let parsed_ns = Some(@string.parse_int64(num_raw)) catch { _ => None }
+    match parsed_ns {
+      Some(ns) => return Some((name, ns))
+      None => continue
+    }
+  }
+  None
+}
+
+///|
+fn main {
+  let args = @env.args()
+  if args.length() < 2 || args[1].length() == 0 {
+    @stdio.stderr.text.write("Usage: tools/bench-save.mbtx <name>\n")
+    @env.exit(1)
+  }
+  let name = args[1]
+  let dir = ".bench-results"
+  @fs.mkdir(dir, recursive=true, allow_existing=true)
+  let output = dir + "/" + name + ".json"
+
+  let stdin_text = @stdio.stdin.text.read_all()
+  let results : Map[String, Json] = Map([])
+  for raw_line in stdin_text.split("\n") {
+    match parse_bench_line(raw_line.to_owned()) {
+      Some((bench_name, ns)) =>
+        results.set(bench_name, Json::number(ns.to_double()))
+      None => ()
+    }
+  }
+
+  let root : Map[String, Json] = Map([])
+  root.set("name", Json::string(name))
+  root.set("results", Json::object(results))
+  let payload = Json::object(root).stringify(indent=2)
+  @fs.write_text(output, payload, create_mode=CreateOrTruncate)
+  println("Saved \{results.length()} benchmarks to \{output}")
+}

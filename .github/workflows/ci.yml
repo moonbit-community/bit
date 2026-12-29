@@ -290,9 +290,13 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Shard ${{ matrix.shard }}: $count of ${{ needs.select.outputs.git_test_count }} selected tests"
 
+      - name: Install MoonBit CLI
+        if: steps.shardtests.outputs.count != '0'
+        uses: ./.github/actions/setup-moonbit
+
       - name: Apply git test patches
         if: steps.shardtests.outputs.count != '0'
-        run: tools/apply-git-test-patches.sh
+        run: moon run tools/apply-git-test-patches.mbtx
 
       - name: Install dependencies
         if: steps.shardtests.outputs.count != '0'
@@ -305,10 +309,6 @@ jobs:
         run: |
           cd third_party/git
           make -j$(nproc)
-
-      - name: Install MoonBit CLI
-        if: steps.shardtests.outputs.count != '0'
-        uses: ./.github/actions/setup-moonbit
 
       - name: Moon update
         if: steps.shardtests.outputs.count != '0'
@@ -419,7 +419,7 @@ jobs:
       - name: Generate compat table
         if: always() && steps.shardtests.outputs.count != '0'
         run: |
-          bash tools/generate-compat-table.sh > "compat-results-shard-${{ matrix.shard }}.md"
+          moon run tools/generate-compat-table.mbtx > "compat-results-shard-${{ matrix.shard }}.md"
           cat "compat-results-shard-${{ matrix.shard }}.md"
 
       - name: Upload compat results

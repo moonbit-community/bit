@@ -1,0 +1,29 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+}
+----
+
+///|
+// Stage the GitHub Pages demo artifact under target/pages/.
+// Assumes docs/demo/app.js and docs/playground/app.js are already built.
+// Usage: moon run tools/build-pages-demo.mbtx
+
+///|
+async fn copy_file(src : String, dst : String) -> Unit {
+  let bytes = @fs.read_binary(src)
+  @fs.write_binary(dst, bytes[:], create_mode=CreateOrTruncate)
+}
+
+///|
+fn main {
+  @fs.mkdir("target/pages", recursive=true, allow_existing=true)
+  copy_file("docs/demo/index.html", "target/pages/index.html")
+  copy_file("docs/demo/styles.css", "target/pages/styles.css")
+  copy_file("docs/demo/app.js", "target/pages/app.js")
+
+  @fs.mkdir("target/pages/playground", recursive=true, allow_existing=true)
+  copy_file("docs/playground/index.html", "target/pages/playground/index.html")
+  copy_file("docs/playground/styles.css", "target/pages/playground/styles.css")
+  copy_file("docs/playground/app.js", "target/pages/playground/app.js")
+}

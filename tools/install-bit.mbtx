@@ -1,0 +1,55 @@
+----
+import {
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+// Install bit to ~/.moon/bin and codesign on macOS.
+// Usage: moon run tools/install-bit.mbtx
+
+///|
+fn main {
+  let install = @process.run(
+    "moon",
+    ["install", "./modules/bit"],
+    inherit_env=true,
+    stdout=Inherit,
+    stderr=Inherit,
+    accepted_exit_code=fn(_) { true },
+  )
+  if install.exit_code != 0 {
+    @env.exit(install.exit_code)
+  }
+
+  let has_codesign = (@process.run(
+    "sh",
+    ["-c", "command -v codesign"],
+    inherit_env=true,
+    stdout=Discard,
+    stderr=Discard,
+    accepted_exit_code=fn(_) { true },
+  ).exit_code ==
+  0) catch {
+    _ => false
+  }
+  if has_codesign {
+    match @env.get_env_var("HOME") {
+      Some(home) => {
+        let sign = @process.run(
+          "codesign",
+          ["-fs", "-", home + "/.moon/bin/bit"],
+          inherit_env=true,
+          stdout=Inherit,
+          stderr=Inherit,
+          accepted_exit_code=fn(_) { true },
+        )
+        if sign.exit_code != 0 {
+          @env.exit(sign.exit_code)
+        }
+      }
+      None => ()
+    }
+  }
+}

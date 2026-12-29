@@ -6,7 +6,7 @@
 flow only downward. See [`docs/package-layout.md`](docs/package-layout.md) for
 the package-by-package classification.
 
-Run `node tools/check-layers.mjs` to validate the dependency graph.
+Run `moon run tools/check-layers.mbtx` to validate the dependency graph.
 
 ## MoonBit toolchain
 

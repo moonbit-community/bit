@@ -1,0 +1,377 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+}
+----
+
+///|
+// Validate that mizchi/bit packages follow the layered dependency rules
+// documented in docs/package-layout.md.
+//
+// Usage: moon run tools/check-layers.mbtx
+//
+// Exit codes: 0 = clean, 1 = violations found.
+
+///|
+let module_prefix : String = "mizchi/bit"
+
+///|
+let ext_prefix : String = "mizchi/bitx_"
+
+///|
+let core_modules : Array[String] = [
+  "mizchi/bit_apply", "mizchi/bit_archive", "mizchi/bit_bootstrap", "mizchi/bit_config",
+  "mizchi/bit_core", "mizchi/bit_date", "mizchi/bit_diff3", "mizchi/bit_diff_core",
+  "mizchi/bit_fast_import", "mizchi/bit_hash", "mizchi/bit_ignore", "mizchi/bit_io",
+  "mizchi/bit_io_native", "mizchi/bit_object", "mizchi/bit_objstore", "mizchi/bit_osfs",
+  "mizchi/bit_pack", "mizchi/bit_protocol", "mizchi/bit_refs", "mizchi/bit_reftable",
+  "mizchi/bit_remote", "mizchi/bit_repo", "mizchi/bit_trailers", "mizchi/bit_types",
+  "mizchi/bit_utils",
+]
+
+///|
+let high_modules : Array[String] = [
+  "mizchi/bit_diff", "mizchi/bit_fingerprint", "mizchi/bit_grep", "mizchi/bit_lib",
+  "mizchi/bit_pack_ops", "mizchi/bit_repo_ops", "mizchi/bit_runtime", "mizchi/bit_vfs",
+  "mizchi/bit_worktree",
+]
+
+///|
+let core_pkgs : Array[String] = [
+  "", "types", "hash", "date_parse", "string_utils", "config_parse", "object", "trailers",
+  "ignore", "tar", "diff_core", "diff3", "apply", "fast_import", "io", "osfs", "pack",
+  "refs", "reftable", "protocol", "bootstrap", "remote", "repo",
+]
+
+///|
+let mid_pkgs : Array[String] = []
+
+///|
+let high_pkgs : Array[String] = [
+  "lib", "diff", "grep", "runtime", "pack_ops", "repo_ops", "worktree", "vfs", "fingerprint",
+]
+
+///|
+struct Root {
+  dir : String
+  prefix : String
+}
+
+///|
+struct Violation {
+  kind : String
+  file : String
+  msg : String
+}
+
+///|
+fn first_two_segments(pkg_path : String) -> String {
+  let parts : Array[String] = []
+  for part in pkg_path.split("/") {
+    parts.push(part.to_owned())
+    if parts.length() == 2 {
+      break
+    }
+  }
+  parts.join("/")
+}
+
+///|
+fn is_ext_module(pkg_path : String) -> Bool {
+  pkg_path.has_prefix(ext_prefix)
+}
+
+///|
+fn is_core_module(pkg_path : String) -> Bool {
+  core_modules.contains(first_two_segments(pkg_path))
+}
+
+///|
+fn is_high_module(pkg_path : String) -> Bool {
+  high_modules.contains(first_two_segments(pkg_path))
+}
+
+///|
+fn is_our_module(pkg_path : String) -> Bool {
+  pkg_path == module_prefix ||
+  pkg_path.has_prefix(module_prefix + "/") ||
+  is_ext_module(pkg_path) ||
+  is_core_module(pkg_path) ||
+  is_high_module(pkg_path)
+}
+
+///|
+fn layer_order(layer : String) -> Int32 {
+  match layer {
+    "core" => 0
+    "mid" => 1
+    "high" => 2
+    "ext" => 3
+    "cmd" => 4
+    _ => -1
+  }
+}
+
+///|
+fn classify(pkg_path : String) -> String? {
+  if !is_our_module(pkg_path) {
+    return None
+  }
+  if is_ext_module(pkg_path) {
+    return Some("ext")
+  }
+  if is_core_module(pkg_path) {
+    return Some("core")
+  }
+  if is_high_module(pkg_path) {
+    return Some("high")
+  }
+  if pkg_path == module_prefix {
+    return Some("core")
+  }
+  let rel = pkg_path.unsafe_substring(
+    start=module_prefix.length() + 1,
+    end=pkg_path.length(),
+  )
+  let top = match rel.find("/") {
+    Some(idx) => rel.unsafe_substring(start=0, end=idx)
+    None => rel
+  }
+  if rel == "" {
+    return Some("core")
+  }
+  if top == "cmd" || top == "tests" || top == "fuzz_tests" {
+    return Some("cmd")
+  }
+  if core_pkgs.contains(top) {
+    return Some("core")
+  }
+  if mid_pkgs.contains(top) {
+    return Some("mid")
+  }
+  if high_pkgs.contains(top) {
+    return Some("high")
+  }
+  Some("unknown")
+}
+
+///|
+fn top_segment(pkg_path : String) -> String? {
+  if !is_our_module(pkg_path) {
+    return None
+  }
+  if is_core_module(pkg_path) ||
+    is_high_module(pkg_path) ||
+    is_ext_module(pkg_path) {
+    return Some(first_two_segments(pkg_path))
+  }
+  if pkg_path == module_prefix {
+    return Some("")
+  }
+  let rel = pkg_path.unsafe_substring(
+    start=module_prefix.length() + 1,
+    end=pkg_path.length(),
+  )
+  let top = match rel.find("/") {
+    Some(idx) => rel.unsafe_substring(start=0, end=idx)
+    None => rel
+  }
+  Some(top)
+}
+
+///|
+async fn walk_pkg_files(dir : String, out : Array[String]) -> Unit {
+  let entries = @fs.readdir(dir, sort=true)
+  for name in entries {
+    let full = dir + "/" + name
+    let k = @fs.kind(full)
+    if k == @fs.FileKind::Directory {
+      walk_pkg_files(full, out)
+    } else if name == "moon.pkg" || name == "moon.pkg.json" {
+      out.push(full)
+    }
+  }
+}
+
+///|
+async fn discover_roots() -> Array[Root] {
+  let roots : Array[Root] = []
+  let modules_dir = "modules"
+  if @fs.exists(modules_dir) {
+    let entries = @fs.readdir(modules_dir, sort=true)
+    for name in entries {
+      let mod_src = modules_dir + "/" + name + "/src"
+      if @fs.exists(mod_src) {
+        roots.push({ dir: mod_src, prefix: "mizchi/" + name, })
+      }
+    }
+  }
+  roots
+}
+
+///|
+fn pkg_path_of(moon_pkg_file : String, root : Root) -> String {
+  let dir = if moon_pkg_file.has_suffix("/moon.pkg.json") {
+    moon_pkg_file.unsafe_substring(
+      start=0,
+      end=moon_pkg_file.length() - "/moon.pkg.json".length(),
+    )
+  } else if moon_pkg_file.has_suffix("/moon.pkg") {
+    moon_pkg_file.unsafe_substring(
+      start=0,
+      end=moon_pkg_file.length() - "/moon.pkg".length(),
+    )
+  } else {
+    moon_pkg_file
+  }
+  if dir == root.dir {
+    return root.prefix
+  }
+  let prefix = root.dir + "/"
+  if dir.has_prefix(prefix) {
+    let rel = dir.unsafe_substring(start=prefix.length(), end=dir.length())
+    if rel == "" || rel == "." {
+      return root.prefix
+    }
+    return root.prefix + "/" + rel
+  }
+  root.prefix
+}
+
+///|
+fn collect_json_imports(val : Json, out : Array[String]) -> Unit {
+  match val {
+    Json::Array(arr) =>
+      for item in arr {
+        match item {
+          Json::String(s) => out.push(s)
+          Json::Object(obj) =>
+            match obj.get("path") {
+              Some(Json::String(p)) => out.push(p)
+              _ => ()
+            }
+          _ => ()
+        }
+      }
+    _ => ()
+  }
+}
+
+///|
+fn extract_quoted_imports(text : String) -> Array[String] {
+  let out : Array[String] = []
+  let mut in_quote = false
+  let mut start = 0
+  let len = text.length()
+  let mut i = 0
+  while i < len {
+    let ch = text.code_unit_at(i)
+    if ch == '"' {
+      if in_quote {
+        let s = text.unsafe_substring(start=start + 1, end=i)
+        if s.length() > 0 && (s.contains("/") || s == module_prefix) {
+          out.push(s)
+        }
+        in_quote = false
+      } else {
+        start = i
+        in_quote = true
+      }
+    } else if ch == '\n' {
+      in_quote = false
+    }
+    i += 1
+  }
+  out
+}
+
+///|
+async fn extract_imports(file : String) -> Array[String] {
+  let text = @fs.read_text(file)
+  if file.has_suffix(".json") {
+    let out : Array[String] = []
+    let parsed = @json.parse(text) catch { _ => return out }
+    match parsed {
+      Json::Object(obj) =>
+        for key in ["import", "test-import", "wbtest-import"] {
+          match obj.get(key) {
+            Some(v) => collect_json_imports(v, out)
+            None => ()
+          }
+        }
+      _ => ()
+    }
+    out
+  } else {
+    extract_quoted_imports(text)
+  }
+}
+
+///|
+fn main {
+  let violations : Array[Violation] = []
+  let roots = discover_roots()
+  for root in roots {
+    let files : Array[String] = []
+    walk_pkg_files(root.dir, files)
+    for file in files {
+      let from_path = pkg_path_of(file, root)
+      let from_layer = match classify(from_path) {
+        Some(l) if l != "unknown" => l
+        _ => {
+          violations.push({
+            kind: "unknown-source",
+            file,
+            msg: "package \{from_path} is not classified into a layer",
+          })
+          continue
+        }
+      }
+      let from_top = top_segment(from_path)
+      for dep in extract_imports(file) {
+        if !is_our_module(dep) || dep == from_path {
+          continue
+        }
+        let to_layer = match classify(dep) {
+          Some(l) if l != "unknown" => l
+          _ => {
+            violations.push({
+              kind: "unknown-target",
+              file,
+              msg: "target package \{dep} is not classified into a layer",
+            })
+            continue
+          }
+        }
+        if layer_order(from_layer) < layer_order(to_layer) {
+          violations.push({
+            kind: "upward",
+            file,
+            msg: "\{from_layer} package \{from_path} imports \{to_layer} package \{dep}",
+          })
+        }
+        let to_top = top_segment(dep)
+        if from_layer == "ext" && to_layer == "ext" && from_top != to_top {
+          violations.push({
+            kind: "ext-to-ext",
+            file,
+            msg: "ext package \{from_path} imports a different ext package \{dep}",
+          })
+        }
+      }
+    }
+  }
+  if violations.length() == 0 {
+    println("OK: package layering is clean")
+    @env.exit(0)
+  }
+  @stdio.stderr.text.write("Found \{violations.length()} layer violation(s):\n")
+  for v in violations {
+    @stdio.stderr.text.write("  [\{v.kind}] \{v.msg}\n")
+    @stdio.stderr.text.write("    file: \{v.file}\n")
+  }
+  @env.exit(1)
+}

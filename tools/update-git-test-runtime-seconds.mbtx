@@ -1,0 +1,722 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+// Refresh tools/git-test-runtime-seconds.tsv from CI timing artifacts (or a
+// local directory of downloaded artifacts via --input-dir).
+//
+// Usage:
+//   moon run tools/update-git-test-runtime-seconds.mbtx -- [options]
+//
+// Options:
+//   --repo <owner/repo>      (default: bit-vcs/bit)
+//   --branch <branch>        (default: main)
+//   --workflow <name>        (default: CI)
+//   --runs <N>               (default: 10)
+//   --shards <N>             (default: 10)
+//   --stat <median|mean>     (default: median)
+//   --allowlist <path>       (default: tools/git-test-allowlist.txt)
+//   --output <path>          (default: tools/git-test-runtime-seconds.tsv)
+//   --input-dir <dir>        (optional local timing directory)
+
+///|
+struct Options {
+  mut repo : String
+  mut branch : String
+  mut workflow : String
+  mut runs : Int32
+  mut shards : Int32
+  mut stat : String
+  mut allowlist : String
+  mut output : String
+  mut input_dir : String?
+}
+
+///|
+fn print_usage() -> Unit {
+  println(
+    "usage: tools/update-git-test-runtime-seconds.mbtx [--repo REPO] [--branch BRANCH] [--workflow WORKFLOW] [--runs N] [--shards N] [--stat median|mean] [--allowlist PATH] [--output PATH] [--input-dir DIR]",
+  )
+}
+
+///|
+fn is_known_value_flag(flag : String) -> Bool {
+  match flag {
+    "--repo"
+    | "--branch"
+    | "--workflow"
+    | "--runs"
+    | "--shards"
+    | "--stat"
+    | "--allowlist"
+    | "--output"
+    | "--input-dir" => true
+    _ => false
+  }
+}
+
+///|
+async fn parse_args(args : Array[String]) -> Options {
+  let opts : Options = {
+    repo: "bit-vcs/bit",
+    branch: "main",
+    workflow: "CI",
+    runs: 10,
+    shards: 10,
+    stat: "median",
+    allowlist: "tools/git-test-allowlist.txt",
+    output: "tools/git-test-runtime-seconds.tsv",
+    input_dir: None,
+  }
+  let mut i = 1
+  while i < args.length() {
+    let arg = args[i]
+    if arg == "-h" || arg == "--help" {
+      print_usage()
+      @env.exit(0)
+    }
+    let (flag, inline_val) = if arg.has_prefix("--") {
+      match arg.find("=") {
+        Some(eq_idx) =>
+          (
+            arg.unsafe_substring(start=0, end=eq_idx),
+            Some(arg.unsafe_substring(start=eq_idx + 1, end=arg.length())),
+          )
+        None => (arg, None)
+      }
+    } else {
+      (arg, None)
+    }
+    if !is_known_value_flag(flag) {
+      @stdio.stderr.text.write("error: unknown argument: \{arg}\n")
+      @env.exit(2)
+    }
+    let (val, step) = match inline_val {
+      Some(v) => (v, 1)
+      None => {
+        if i + 1 >= args.length() {
+          @stdio.stderr.text.write("error: missing value for \{flag}\n")
+          @env.exit(2)
+        }
+        (args[i + 1], 2)
+      }
+    }
+    match flag {
+      "--repo" => opts.repo = val
+      "--branch" => opts.branch = val
+      "--workflow" => opts.workflow = val
+      "--runs" =>
+        opts.runs = @string.parse_int(val) catch {
+          _ => {
+            @stdio.stderr.text.write("error: invalid --runs value: \{val}\n")
+            @env.exit(2)
+          }
+        }
+      "--shards" =>
+        opts.shards = @string.parse_int(val) catch {
+          _ => {
+            @stdio.stderr.text.write("error: invalid --shards value: \{val}\n")
+            @env.exit(2)
+          }
+        }
+      "--stat" => {
+        if val != "median" && val != "mean" {
+          @stdio.stderr.text.write(
+            "error: --stat must be 'median' or 'mean', got: \{val}\n",
+          )
+          @env.exit(2)
+        }
+        opts.stat = val
+      }
+      "--allowlist" => opts.allowlist = val
+      "--output" => opts.output = val
+      "--input-dir" => opts.input_dir = Some(val)
+      _ => ()
+    }
+    i += step
+  }
+  opts
+}
+
+///|
+fn is_all_digits(s : String) -> Bool {
+  if s.length() == 0 {
+    return false
+  }
+  for i in 0..<s.length() {
+    let ch = s.code_unit_at(i)
+    if ch < '0' || ch > '9' {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn pad2(n : Int64) -> String {
+  if n < 10L {
+    "0\{n}"
+  } else {
+    "\{n}"
+  }
+}
+
+///|
+fn pad4(n : Int64) -> String {
+  if n < 10L {
+    "000\{n}"
+  } else if n < 100L {
+    "00\{n}"
+  } else if n < 1000L {
+    "0\{n}"
+  } else {
+    "\{n}"
+  }
+}
+
+///|
+fn format_utc_iso(ms : UInt64) -> String {
+  let secs = (ms / 1000UL).reinterpret_as_int64()
+  let days = secs / 86400L
+  let rem = secs % 86400L
+  let hour = rem / 3600L
+  let minute = rem % 3600L / 60L
+  let second = rem % 60L
+  let z = days + 719468L
+  let era = (if z >= 0L { z } else { z - 146096L }) / 146097L
+  let doe = z - era * 146097L
+  let yoe = (doe - doe / 1460L + doe / 36524L - doe / 146096L) / 365L
+  let y = yoe + era * 400L
+  let doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
+  let mp = (5L * doy + 2L) / 153L
+  let day = doy - (153L * mp + 2L) / 5L + 1L
+  let month = mp + (if mp < 10L { 3L } else { -9L })
+  let year = y + (if month <= 2L { 1L } else { 0L })
+  "\{pad4(year)}-\{pad2(month)}-\{pad2(day)}T\{pad2(hour)}:\{pad2(minute)}:\{pad2(second)}Z"
+}
+
+///|
+async fn gh_json(args : Array[String]) -> Json {
+  let res = @process.run(
+    "gh",
+    args,
+    inherit_env=true,
+    stdout=Collect,
+    stderr=Collect,
+    accepted_exit_code=fn(_) { true },
+  )
+  if res.exit_code != 0 {
+    let joined = args.join(" ")
+    @stdio.stderr.text.write(
+      "gh \{joined} failed (\{res.exit_code}): \{res.stderr_text()}\n",
+    )
+    @env.exit(1)
+  }
+  @json.parse(res.stdout_text())
+}
+
+///|
+async fn read_allowlist(path : String) -> Array[String] {
+  let items : Array[String] = []
+  for raw in @fs.read_lines(path) {
+    let line = raw.trim().to_owned()
+    if line.length() == 0 || line.has_prefix("#") {
+      continue
+    }
+    items.push(line)
+  }
+  items
+}
+
+///|
+async fn read_weights(path : String) -> Map[String, Int32] {
+  let weights : Map[String, Int32] = Map([])
+  if !@fs.exists(path) {
+    return weights
+  }
+  for raw in @fs.read_lines(path) {
+    let line = raw.trim().to_owned()
+    if line.length() == 0 || line.has_prefix("#") {
+      continue
+    }
+    let normalized = line.replace_all(old="\t", new=" ")
+    let parts : Array[String] = []
+    for p in normalized.split(" ") {
+      let s = p.to_owned()
+      if s.length() > 0 {
+        parts.push(s)
+      }
+    }
+    if parts.length() < 2 {
+      continue
+    }
+    let value = @string.parse_int(parts[1]) catch { _ => continue }
+    weights.set(parts[0], if value < 1 { 1 } else { value })
+  }
+  weights
+}
+
+///|
+async fn collect_run_ids(
+  repo : String,
+  workflow : String,
+  branch : String,
+  limit : Int32,
+) -> Array[Int64] {
+  let fetch_limit = if limit * 4 > 20 { limit * 4 } else { 20 }
+  let payload = gh_json([
+    "run",
+    "list",
+    "-R",
+    repo,
+    "--workflow",
+    workflow,
+    "--branch",
+    branch,
+    "--limit",
+    fetch_limit.to_string(),
+    "--json",
+    "databaseId,status,conclusion",
+  ])
+  let run_ids : Array[Int64] = []
+  match payload {
+    Json::Array(items) =>
+      for item in items {
+        match item {
+          Json::Object(obj) => {
+            let status = match obj.get("status") {
+              Some(Json::String(s)) => s
+              _ => ""
+            }
+            if status != "completed" {
+              continue
+            }
+            match obj.get("databaseId") {
+              Some(Json::Number(n, ..)) => {
+                run_ids.push(n.to_int64())
+                if run_ids.length() == limit {
+                  break
+                }
+              }
+              _ => ()
+            }
+          }
+          _ => ()
+        }
+      }
+    _ => ()
+  }
+  run_ids
+}
+
+///|
+async fn list_artifacts(repo : String, run_id : Int64) -> Array[String] {
+  let payload = gh_json([
+    "api",
+    "/repos/\{repo}/actions/runs/\{run_id}/artifacts",
+  ])
+  let names : Array[String] = []
+  match payload {
+    Json::Object(obj) =>
+      match obj.get("artifacts") {
+        Some(Json::Array(arr)) =>
+          for a in arr {
+            match a {
+              Json::Object(aobj) =>
+                match aobj.get("name") {
+                  Some(Json::String(name)) => names.push(name)
+                  _ => ()
+                }
+              _ => ()
+            }
+          }
+        _ => ()
+      }
+    _ => ()
+  }
+  names
+}
+
+///|
+async fn download_timing_artifacts(
+  repo : String,
+  run_ids : Array[Int64],
+  temp_root : String,
+) -> Array[Int64] {
+  let downloaded : Array[Int64] = []
+  for run_id in run_ids {
+    let artifact_names = list_artifacts(repo, run_id)
+    let timing_names : Array[String] = []
+    for name in artifact_names {
+      if name.has_prefix("test-timing-shard-") {
+        timing_names.push(name)
+      }
+    }
+    timing_names.sort_by(fn(a, b) { a.lexical_compare(b) })
+    if timing_names.length() == 0 {
+      continue
+    }
+    let target_dir = temp_root + "/" + run_id.to_string()
+    @fs.mkdir(target_dir, recursive=true, allow_existing=true)
+    let cmd_args : Array[String] = [
+      "run",
+      "download",
+      run_id.to_string(),
+      "-R",
+      repo,
+    ]
+    for name in timing_names {
+      cmd_args.push("-n")
+      cmd_args.push(name)
+    }
+    let res = @process.run(
+      "gh",
+      cmd_args,
+      cwd=target_dir,
+      inherit_env=true,
+      stdout=Collect,
+      stderr=Collect,
+      accepted_exit_code=fn(_) { true },
+    )
+    if res.exit_code != 0 {
+      @stdio.stderr.text.write(
+        "gh run download failed (\{res.exit_code}): \{res.stderr_text()}\n",
+      )
+      @env.exit(1)
+    }
+    downloaded.push(run_id)
+  }
+  downloaded
+}
+
+///|
+async fn iter_timing_files(root : String) -> Array[String] {
+  let files : Array[String] = []
+  if !@fs.exists(root) {
+    return files
+  }
+  for run_entry in @fs.readdir(root, sort=true) {
+    let run_dir = root + "/" + run_entry
+    let rk = @fs.kind(run_dir) catch { _ => continue }
+    if rk != @fs.FileKind::Directory {
+      continue
+    }
+    for shard_entry in @fs.readdir(run_dir, sort=true) {
+      let shard_dir = run_dir + "/" + shard_entry
+      let sk = @fs.kind(shard_dir) catch { _ => continue }
+      if sk != @fs.FileKind::Directory {
+        continue
+      }
+      for file_entry in @fs.readdir(shard_dir, sort=true) {
+        if file_entry.has_prefix("test-timing-shard-") &&
+          file_entry.has_suffix(".tsv") {
+          files.push(shard_dir + "/" + file_entry)
+        }
+      }
+    }
+  }
+  files.sort_by(fn(a, b) { a.lexical_compare(b) })
+  files
+}
+
+///|
+fn median_rounded(values : Array[Int32]) -> Int32 {
+  let sorted = values.copy()
+  sorted.sort()
+  let n = sorted.length()
+  if n % 2 == 1 {
+    sorted[n / 2]
+  } else {
+    let avg = (sorted[n / 2 - 1] + sorted[n / 2]).to_double() / 2.0
+    (avg + 0.5).to_int()
+  }
+}
+
+///|
+async fn aggregate_weights(
+  timing_files : Array[String],
+  allowlist : Array[String],
+  fallback : Map[String, Int32],
+  stat : String,
+) -> (Map[String, Int32], Map[String, Array[Int32]]) {
+  let samples : Map[String, Array[Int32]] = Map([])
+  for timing_file in timing_files {
+    for raw in @fs.read_lines(timing_file) {
+      let line = raw.trim().to_owned()
+      if line.length() == 0 || line.has_prefix("#") {
+        continue
+      }
+      match line.find("\t") {
+        Some(tab_idx) => {
+          let name = line.unsafe_substring(start=0, end=tab_idx)
+          let val_str = line.unsafe_substring(
+            start=tab_idx + 1,
+            end=line.length(),
+          )
+          let value = @string.parse_int(val_str)
+          match samples.get(name) {
+            Some(arr) => arr.push(value)
+            None => samples.set(name, [value])
+          }
+        }
+        None => ()
+      }
+    }
+  }
+
+  let weights : Map[String, Int32] = Map([])
+  for name in allowlist {
+    match samples.get(name) {
+      Some(values) if values.length() > 0 => {
+        let computed = if stat == "mean" {
+          let mut sum = 0
+          for v in values {
+            sum += v
+          }
+          (sum.to_double() / values.length().to_double() + 0.5).to_int()
+        } else {
+          median_rounded(values)
+        }
+        weights.set(name, if computed < 1 { 1 } else { computed })
+      }
+      _ => weights.set(name, fallback.get(name).unwrap_or(1))
+    }
+  }
+  (weights, samples)
+}
+
+///|
+fn assign_shards(
+  allowlist : Array[String],
+  weights : Map[String, Int32],
+  shard_total : Int32,
+) -> (Array[Int32], Map[String, Int32]) {
+  let loads = Array::make(shard_total, 0)
+  let shard_of : Map[String, Int32] = Map([])
+  let indexed : Array[(Int32, String)] = []
+  for i, name in allowlist {
+    indexed.push((i, name))
+  }
+  indexed.sort_by(fn(a, b) {
+    let wa = weights.get(a.1).unwrap_or(1)
+    let wb = weights.get(b.1).unwrap_or(1)
+    let cw = Int32::compare(wb, wa)
+    if cw != 0 {
+      cw
+    } else {
+      let ci = Int32::compare(a.0, b.0)
+      if ci != 0 {
+        ci
+      } else {
+        a.1.lexical_compare(b.1)
+      }
+    }
+  })
+  for item in indexed {
+    let name = item.1
+    let mut best_shard = 0
+    for idx in 1..<shard_total {
+      if loads[idx] < loads[best_shard] {
+        best_shard = idx
+      }
+    }
+    loads[best_shard] += weights.get(name).unwrap_or(1)
+    shard_of.set(name, best_shard)
+  }
+  (loads, shard_of)
+}
+
+///|
+fn evaluate_assignment(
+  allowlist : Array[String],
+  shard_of : Map[String, Int32],
+  weights : Map[String, Int32],
+  shard_total : Int32,
+) -> Array[Int32] {
+  let loads = Array::make(shard_total, 0)
+  for name in allowlist {
+    let shard = shard_of.get(name).unwrap_or(0)
+    loads[shard] += weights.get(name).unwrap_or(1)
+  }
+  loads
+}
+
+///|
+fn format_header(
+  repo : String,
+  branch : String,
+  workflow : String,
+  stat : String,
+  run_ids : Array[Int64],
+) -> String {
+  let run_list = run_ids.map(fn(id) { id.to_string() }).join(",")
+  let generated = format_utc_iso(@env.now())
+  [
+    "# Estimated per-script runtime weights (seconds) for git-compat sharding",
+    "# Source repo: \{repo}",
+    "# Source workflow: \{workflow}",
+    "# Source branch: \{branch}",
+    "# Aggregation: \{stat}",
+    "# Source runs: \{run_list}",
+    "# Generated: \{generated}",
+  ].join("\n")
+}
+
+///|
+async fn write_weights_file(
+  output : String,
+  allowlist : Array[String],
+  weights : Map[String, Int32],
+  header : String,
+) -> Unit {
+  let lines : Array[String] = [header]
+  for name in allowlist {
+    let w = weights.get(name).unwrap_or(1)
+    lines.push("\{name}\t\{w}")
+  }
+  @fs.write_text(output, lines.join("\n") + "\n", create_mode=CreateOrTruncate)
+}
+
+///|
+fn format_int_list(xs : Array[Int32]) -> String {
+  "[" + xs.map(fn(x) { x.to_string() }).join(", ") + "]"
+}
+
+///|
+fn abs_int(n : Int32) -> Int32 {
+  if n < 0 {
+    -n
+  } else {
+    n
+  }
+}
+
+///|
+fn main {
+  let opts = parse_args(@env.args())
+  let allowlist = read_allowlist(opts.allowlist)
+  let current_weights = read_weights(opts.output)
+
+  let mut temp_root : String? = None
+  let (timing_root, source_run_ids) = match opts.input_dir {
+    Some(dir) => {
+      let ids : Array[Int64] = []
+      for entry in @fs.readdir(dir, sort=true) {
+        let full = dir + "/" + entry
+        let k = @fs.kind(full) catch { _ => continue }
+        if k == @fs.FileKind::Directory && is_all_digits(entry) {
+          let id = @string.parse_int64(entry) catch { _ => continue }
+          ids.push(id)
+        }
+      }
+      ids.sort()
+      (dir, ids)
+    }
+    None => {
+      let tmp = @fs.tmpdir(prefix="bit-git-test-runtime-")
+      temp_root = Some(tmp)
+      let run_ids = collect_run_ids(
+        opts.repo,
+        opts.workflow,
+        opts.branch,
+        opts.runs,
+      )
+      let downloaded = download_timing_artifacts(opts.repo, run_ids, tmp)
+      (tmp, downloaded)
+    }
+  }
+
+  let timing_files = iter_timing_files(timing_root)
+  let (new_weights, samples) = aggregate_weights(
+    timing_files,
+    allowlist,
+    current_weights,
+    opts.stat,
+  )
+
+  let (_, current_assignment) = assign_shards(
+    allowlist,
+    current_weights,
+    opts.shards,
+  )
+  let (_, optimized_assignment) = assign_shards(
+    allowlist,
+    new_weights,
+    opts.shards,
+  )
+  let current_empirical = evaluate_assignment(
+    allowlist,
+    current_assignment,
+    new_weights,
+    opts.shards,
+  )
+  let optimized_empirical = evaluate_assignment(
+    allowlist,
+    optimized_assignment,
+    new_weights,
+    opts.shards,
+  )
+
+  let header = format_header(
+    opts.repo,
+    opts.branch,
+    opts.workflow,
+    opts.stat,
+    source_run_ids,
+  )
+  write_weights_file(opts.output, allowlist, new_weights, header)
+
+  let changed : Array[(String, Int32, Int32, Int32)] = []
+  for name in allowlist {
+    let old_w = current_weights.get(name).unwrap_or(1)
+    let new_w = new_weights.get(name).unwrap_or(1)
+    if old_w != new_w {
+      let sample_count = match samples.get(name) {
+        Some(arr) => arr.length()
+        None => 0
+      }
+      changed.push((name, old_w, new_w, sample_count))
+    }
+  }
+
+  println("timing files: \{timing_files.length()}")
+  println("runs used: \{source_run_ids.length()}")
+  println("weights changed: \{changed.length()}")
+  println(
+    "current assignment on refreshed weights: \{format_int_list(current_empirical)}",
+  )
+  println(
+    "optimized assignment on refreshed weights: \{format_int_list(optimized_empirical)}",
+  )
+  if changed.length() > 0 {
+    println("largest changes:")
+    changed.sort_by(fn(a, b) {
+      let da = abs_int(a.2 - a.1)
+      let db = abs_int(b.2 - b.1)
+      let cd = Int32::compare(db, da)
+      if cd != 0 {
+        cd
+      } else {
+        b.0.lexical_compare(a.0)
+      }
+    })
+    let limit = if changed.length() < 20 { changed.length() } else { 20 }
+    for idx in 0..<limit {
+      let (name, old_w, new_w, sample_count) = changed[idx]
+      println("  \{name}: \{old_w} -> \{new_w} (samples=\{sample_count})")
+    }
+  }
+
+  match temp_root {
+    Some(tmp) => @fs.remove(tmp, recursive=true, allow_missing=true)
+    None => ()
+  }
+}

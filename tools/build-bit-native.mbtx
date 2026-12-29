@@ -1,0 +1,66 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+// Build the native bit binary and stage a copy for the git-shim harness.
+// Usage: moon run tools/build-bit-native.mbtx
+
+///|
+fn main {
+  // The new native backend currently ICEs while assembling the full CLI on arm64.
+  // Match release CI by using the classic backend with a system C compiler.
+  @env.unset_env_var("MOONBIT_NEW_NATIVE")
+  let moon_cc = match @env.get_env_var("MOON_CC") {
+    Some(cc) if cc.length() > 0 => cc
+    _ => {
+      let uname = @process.run("uname", ["-s"], stdout=Collect, accepted_exit_code=fn(
+        _,
+      ) {
+        true
+      })
+      let os_name = uname.stdout_text().trim().to_owned()
+      if os_name == "Darwin" {
+        "/usr/bin/clang"
+      } else {
+        "gcc"
+      }
+    }
+  }
+  @env.set_env_var("MOON_CC", moon_cc)
+
+  let build = @process.run(
+    "moon",
+    ["build", "--target", "native", "--release"],
+    inherit_env=true,
+    stdout=Inherit,
+    stderr=Inherit,
+    accepted_exit_code=fn(_) { true },
+  )
+  if build.exit_code != 0 {
+    @env.exit(build.exit_code)
+  }
+
+  let bin_path = "_build/native/release/build/mizchi/bit/bit.exe"
+  let executable = @fs.exists(bin_path) &&
+    (@fs.can_execute(bin_path) catch { _ => false })
+  if !executable {
+    @stdio.stderr.text.write("bit binary not found at \{bin_path}\n")
+    @env.exit(1)
+  }
+
+  @fs.mkdir("tools/git-shim", recursive=true, allow_existing=true)
+  let bytes = @fs.read_binary(bin_path)
+  @fs.write_binary(
+    "tools/git-shim/moon",
+    bytes[:],
+    create_mode=CreateOrTruncate,
+    permission=0o755,
+  )
+  @fs.chmod("tools/git-shim/moon", 0o755)
+}
