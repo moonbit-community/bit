@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Focused local git-compat execution via flaker.
-# Requires `pkf run build` (or `tools/build-bit-native.sh`) to have been run first
+# Requires `pkf run build` (or `moon run tools/build-bit-native.mbtx`) to have been run first
 # so the native bit binary is staged for the git-shim harness.
 # Usage: tools/flaker-git-compat-run.sh [strategy] [count] [changed]
 set -euo pipefail

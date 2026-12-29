@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-tools/apply-git-test-patches.sh
+moon run tools/apply-git-test-patches.mbtx
 
 git_shim_setup_env() {
   local prefix

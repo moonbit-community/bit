@@ -1,0 +1,27 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+// Remove temporary artifacts produced by upstream git test runs.
+// Usage: moon run tools/clean-git-test-artifacts.mbtx [-- <repo-root>]
+
+///|
+fn main {
+  let args = @env.args()
+  let root = if args.length() >= 2 && args[1].length() > 0 {
+    args[1]
+  } else {
+    "."
+  }
+  let cleanup_paths : Array[String] = [
+    "badobjects", "t/fallback-git", "t/primary-git", "t/shim.log", "t/t0022-shim-random.sh",
+    "t/tmptrace", "t/trace",
+  ]
+  for rel in cleanup_paths {
+    @fs.remove(root + "/" + rel, recursive=true, allow_missing=true)
+  }
+}

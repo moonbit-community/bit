@@ -1,0 +1,183 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+// Generate a compatibility table from git test allowlist and compat spec.
+// Usage: moon run tools/generate-compat-table.mbtx
+
+///|
+fn pad2(n : Int64) -> String {
+  if n < 10L {
+    "0\{n}"
+  } else {
+    "\{n}"
+  }
+}
+
+///|
+fn pad4(n : Int64) -> String {
+  if n < 10L {
+    "000\{n}"
+  } else if n < 100L {
+    "00\{n}"
+  } else if n < 1000L {
+    "0\{n}"
+  } else {
+    "\{n}"
+  }
+}
+
+///|
+fn format_utc_timestamp(ms : UInt64) -> String {
+  let secs = (ms / 1000UL).reinterpret_as_int64()
+  let days = secs / 86400L
+  let rem = secs % 86400L
+  let hour = rem / 3600L
+  let minute = rem % 3600L / 60L
+  let second = rem % 60L
+  // Howard Hinnant civil-from-days algorithm (UTC)
+  let z = days + 719468L
+  let era = (if z >= 0L { z } else { z - 146096L }) / 146097L
+  let doe = z - era * 146097L
+  let yoe = (doe - doe / 1460L + doe / 36524L - doe / 146096L) / 365L
+  let y = yoe + era * 400L
+  let doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
+  let mp = (5L * doy + 2L) / 153L
+  let day = doy - (153L * mp + 2L) / 5L + 1L
+  let month = mp + (if mp < 10L { 3L } else { -9L })
+  let year = y + (if month <= 2L { 1L } else { 0L })
+  "\{pad4(year)}-\{pad2(month)}-\{pad2(day)} \{pad2(hour)}:\{pad2(minute)}:\{pad2(second)} UTC"
+}
+
+///|
+fn truncate_option(s : String) -> String {
+  if s.length() > 40 {
+    s.unsafe_substring(start=0, end=37) + "..."
+  } else {
+    s
+  }
+}
+
+///|
+fn escape_pipes(s : String) -> String {
+  s.replace_all(old="|", new="\\|")
+}
+
+///|
+fn split_spec_line(line : String) -> Array[String] {
+  let parts : Array[String] = []
+  let mut start = 0
+  let len = line.length()
+  let mut i = 0
+  while i < len && parts.length() < 4 {
+    if line.code_unit_at(i) == '|' {
+      parts.push(line.unsafe_substring(start~, end=i))
+      start = i + 1
+    }
+    i += 1
+  }
+  parts.push(line.unsafe_substring(start~, end=len))
+  while parts.length() < 5 {
+    parts.push("")
+  }
+  parts
+}
+
+///|
+fn main {
+  let allowlist_path = "tools/git-test-allowlist.txt"
+  let spec_path = "tools/compat-spec.txt"
+
+  let allowlist_lines = if @fs.exists(allowlist_path) {
+    @fs.read_lines(allowlist_path)
+  } else {
+    []
+  }
+  let mut total_tests = 0
+  let category_order : Array[String] = []
+  let category_counts : Map[String, Int32] = Map([])
+  let mut current_category = ""
+
+  for raw in allowlist_lines {
+    let trimmed = raw.trim().to_owned()
+    if trimmed.length() == 0 {
+      continue
+    }
+    if trimmed.has_prefix("#") {
+      let header = trimmed
+        .unsafe_substring(start=1, end=trimmed.length())
+        .trim()
+        .to_owned()
+      if header.length() > 0 {
+        current_category = header
+      }
+      continue
+    }
+    total_tests += 1
+    if current_category.length() > 0 {
+      match category_counts.get(current_category) {
+        Some(n) => category_counts.set(current_category, n + 1)
+        None => {
+          category_order.push(current_category)
+          category_counts.set(current_category, 1)
+        }
+      }
+    }
+  }
+
+  println("# Git Compatibility Table")
+  println("")
+  println(
+    "moongit compatibility with git commands. **\{total_tests} upstream tests** passing.",
+  )
+  println("")
+  println("## Command Support")
+  println("")
+  println(
+    "| Command | Status | Supported Options | Unsupported Options | Notes |",
+  )
+  println(
+    "|---------|--------|-------------------|---------------------|-------|",
+  )
+
+  let spec_lines = @fs.read_lines(spec_path)
+  for line in spec_lines {
+    let trimmed = line.trim().to_owned()
+    if trimmed.length() == 0 || trimmed.has_prefix("#") {
+      continue
+    }
+    let fields = split_spec_line(line)
+    let cmd = fields[0]
+    let status = fields[1]
+    let supported = escape_pipes(truncate_option(fields[2]))
+    let unsupported = escape_pipes(truncate_option(fields[3]))
+    let notes = escape_pipes(fields[4])
+    let status_fmt = match status {
+      "full" => "✅ Full"
+      "partial" => "🔶 Partial"
+      "none" => "❌ None"
+      _ => status
+    }
+    println(
+      "| `\{cmd}` | \{status_fmt} | \{supported} | \{unsupported} | \{notes} |",
+    )
+  }
+
+  println("")
+  println("## Upstream Test Coverage")
+  println("")
+  println("| Category | Tests |")
+  println("|----------|-------|")
+  for category in category_order {
+    let count = category_counts.get(category).unwrap_or(0)
+    println("| \{category} | \{count} |")
+  }
+  println("| **Total** | **\{total_tests}** |")
+  println("")
+  println("---")
+  println("Generated: \{format_utc_timestamp(@env.now())}")
+}

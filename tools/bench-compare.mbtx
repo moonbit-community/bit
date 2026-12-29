@@ -1,0 +1,219 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+}
+----
+
+///|
+// Compare two most recent benchmark results in .bench-results/
+// Usage: moon run tools/bench-compare.mbtx [-- <baseline> <current>]
+
+///|
+struct BenchFile {
+  name : String
+  results : Map[String, Int64]
+}
+
+///|
+fn repeat_char(ch : Char, count : Int32) -> String {
+  if count <= 0 {
+    return ""
+  }
+  let buf = StringBuilder()
+  for _ in 0..<count {
+    buf.write_char(ch)
+  }
+  buf.to_string()
+}
+
+///|
+fn pad_right(s : String, width : Int32) -> String {
+  if s.length() >= width {
+    s
+  } else {
+    s + repeat_char(' ', width - s.length())
+  }
+}
+
+///|
+fn pad_left(s : String, width : Int32) -> String {
+  if s.length() >= width {
+    s
+  } else {
+    repeat_char(' ', width - s.length()) + s
+  }
+}
+
+///|
+fn format_with_commas(n : Int64) -> String {
+  let neg = n < 0L
+  let digits = (if neg { -n } else { n }).to_string()
+  let len = digits.length()
+  let buf = StringBuilder()
+  if neg {
+    buf.write_char('-')
+  }
+  for i in 0..<len {
+    if i > 0 && (len - i) % 3 == 0 {
+      buf.write_char(',')
+    }
+    buf.write_char(digits.code_unit_at(i).to_int().unsafe_to_char())
+  }
+  buf.to_string()
+}
+
+///|
+fn format_signed_pct(pct : Double) -> String {
+  let sign = if pct < 0.0 { "-" } else { "+" }
+  let abs_val = if pct < 0.0 { -pct } else { pct }
+  let tenths = (abs_val * 10.0 + 0.5).to_int64()
+  let whole = tenths / 10L
+  let frac = tenths % 10L
+  "\{sign}\{whole}.\{frac}%"
+}
+
+///|
+async fn load_bench_file(path : String) -> BenchFile {
+  let text = @fs.read_text(path)
+  let parsed = @json.parse(text)
+  let mut name = path
+  let results : Map[String, Int64] = Map([])
+  match parsed {
+    Json::Object(obj) => {
+      match obj.get("name") {
+        Some(Json::String(n)) => name = n
+        _ => ()
+      }
+      match obj.get("results") {
+        Some(Json::Object(res_obj)) =>
+          for k, v in res_obj {
+            match v {
+              Json::Number(n, ..) => results.set(k, n.to_int64())
+              _ => ()
+            }
+          }
+        _ => ()
+      }
+    }
+    _ => ()
+  }
+  { name, results, }
+}
+
+///|
+fn main {
+  let dir = ".bench-results"
+  let dir_exists = @fs.exists(dir) &&
+    (@fs.kind(dir) catch { _ => @fs.FileKind::Unknown }) ==
+    @fs.FileKind::Directory
+  if !dir_exists {
+    println("No benchmark results found in \{dir}/")
+    println("Run: moon run tools/bench-save.mbtx -- <name>")
+    @env.exit(1)
+  }
+
+  let args = @env.args()
+  let (baseline_path, current_path) = if args.length() >= 3 {
+    (dir + "/" + args[1] + ".json", dir + "/" + args[2] + ".json")
+  } else {
+    let entries = @fs.readdir(dir, sort=true)
+    let json_files : Array[(String, Int64, Int32)] = []
+    for entry in entries {
+      if entry.has_suffix(".json") {
+        let full = dir + "/" + entry
+        let ts = @fs.mtime(full)
+        json_files.push((full, ts.sec(), ts.subsec_nanos()))
+      }
+    }
+    json_files.sort_by(fn(a, b) {
+      let c_sec = Int64::compare(b.1, a.1)
+      if c_sec != 0 {
+        c_sec
+      } else {
+        let c_ns = Int32::compare(b.2, a.2)
+        if c_ns != 0 {
+          c_ns
+        } else {
+          a.0.lexical_compare(b.0)
+        }
+      }
+    })
+    if json_files.length() < 2 {
+      let found = json_files.map(fn(x) { x.0 }).join(" ")
+      println("Need at least 2 benchmark results to compare.")
+      println("Found: \{found}")
+      println("Run: moon run tools/bench-save.mbtx -- <name>")
+      @env.exit(1)
+    }
+    (json_files[1].0, json_files[0].0)
+  }
+
+  let baseline_ok = @fs.exists(baseline_path) &&
+    (@fs.kind(baseline_path) catch { _ => @fs.FileKind::Unknown }) ==
+    @fs.FileKind::Regular
+  let current_ok = @fs.exists(current_path) &&
+    (@fs.kind(current_path) catch { _ => @fs.FileKind::Unknown }) ==
+    @fs.FileKind::Regular
+  if !baseline_ok || !current_ok {
+    println("Missing files: \{baseline_path} or \{current_path}")
+    @env.exit(1)
+  }
+
+  let baseline = load_bench_file(baseline_path)
+  let current = load_bench_file(current_path)
+
+  let red = "\u{001b}[0;31m"
+  let green = "\u{001b}[0;32m"
+  let nc = "\u{001b}[0m"
+
+  println("Comparing: \{baseline.name} (baseline) vs \{current.name} (current)")
+  println(repeat_char('=', 80))
+  println(
+    "\{pad_right("Benchmark", 55)} \{pad_left("Baseline", 10)} \{pad_left("Current", 10)} \{pad_left("Change", 10)}",
+  )
+  println(repeat_char('-', 80))
+
+  let key_set : Map[String, Bool] = Map([])
+  for k, _ in baseline.results {
+    key_set.set(k, true)
+  }
+  for k, _ in current.results {
+    key_set.set(k, true)
+  }
+  let all_keys : Array[String] = []
+  for k, _ in key_set {
+    all_keys.push(k)
+  }
+  all_keys.sort_by(fn(a, b) { a.lexical_compare(b) })
+
+  for key in all_keys {
+    let b_opt = baseline.results.get(key)
+    let c_opt = current.results.get(key)
+    match (b_opt, c_opt) {
+      (None, Some(c_ns)) =>
+        println(
+          "\{pad_right(key, 55)} \{pad_left("N/A", 10)} \{pad_left(format_with_commas(c_ns), 10)} \{pad_left("new", 10)}",
+        )
+      (Some(b_ns), None) =>
+        println(
+          "\{pad_right(key, 55)} \{pad_left(format_with_commas(b_ns), 10)} \{pad_left("N/A", 10)} \{pad_left("removed", 10)}",
+        )
+      (Some(b_ns), Some(c_ns)) => {
+        let (color, change_str) = if b_ns == 0L {
+          (nc, "N/A")
+        } else {
+          let pct = (c_ns - b_ns).to_double() / b_ns.to_double() * 100.0
+          let c = if pct < -5.0 { green } else if pct > 5.0 { red } else { nc }
+          (c, format_signed_pct(pct))
+        }
+        println(
+          "\{pad_right(key, 55)} \{pad_left(format_with_commas(b_ns), 10)} \{pad_left(format_with_commas(c_ns), 10)} \{color}\{pad_left(change_str, 10)}\{nc}",
+        )
+      }
+      (None, None) => ()
+    }
+  }
+  println(repeat_char('-', 80))
+}

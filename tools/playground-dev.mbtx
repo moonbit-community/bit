@@ -1,0 +1,40 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+// Boot the Vite-powered playground after building the JS lib.
+// Usage: moon run tools/playground-dev.mbtx
+
+///|
+async fn run_step(program : String, args : Array[String]) -> Unit {
+  let res = @process.run(
+    program,
+    args,
+    inherit_env=true,
+    stdout=Inherit,
+    stderr=Inherit,
+    accepted_exit_code=fn(_) { true },
+  )
+  if res.exit_code != 0 {
+    @env.exit(res.exit_code)
+  }
+}
+
+///|
+fn main {
+  run_step("moon", [
+    "build", "--target", "js", "--release", "modules/bit_lib/src",
+  ])
+  let has_node_modules = @fs.exists("node_modules") &&
+    (@fs.kind("node_modules") catch { _ => @fs.FileKind::Unknown }) ==
+    @fs.FileKind::Directory
+  if !has_node_modules {
+    run_step("pnpm", ["install"])
+  }
+  run_step("pnpm", ["run", "playground:dev"])
+}

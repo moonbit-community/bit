@@ -130,7 +130,7 @@ Operations layered on top of `core/*`. May depend on `core/*` only.
 | `mizchi/bit_diff`        | `modules/bit_diff/src`            | High-level diff / show               |
 
 (These currently still import `mizchi/bit/lib`, so they are tracked as
-**high** by `tools/check-layers.mjs` even though gitoxide-style they
+**high** by `tools/check-layers.mbtx` even though gitoxide-style they
 belong to mid. Promoting them once their `lib` dep is broken is on the
 roadmap.)
 
@@ -198,7 +198,7 @@ module.
 
 ## Lint
 
-Run `node tools/check-layers.mjs` to validate the dependency graph against the
+Run `moon run tools/check-layers.mbtx` to validate the dependency graph against the
 rules above. CI runs the same script.
 
 ## Policy

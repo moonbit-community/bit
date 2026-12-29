@@ -1,5 +1,5 @@
 [[rules]]
-changed = ["modules/bit/moon.mod", "modules/bit/moon.pkg", "modules/bit/top.mbt", "modules/bit/main.mbt", "modules/bit/cmd/bit/main*.mbt", "modules/bit/cmd/bit/helpers*.mbt", "modules/bit/cmd/bit/fallback*.mbt", "tools/git-shim/**", "tools/run-git-test.sh", "tools/apply-git-test-patches.sh", "tools/select-git-tests.sh", "tools/flaker-run-git-compat-tests.mjs"]
+changed = ["modules/bit/moon.mod", "modules/bit/moon.pkg", "modules/bit/top.mbt", "modules/bit/main.mbt", "modules/bit/cmd/bit/main*.mbt", "modules/bit/cmd/bit/helpers*.mbt", "modules/bit/cmd/bit/fallback*.mbt", "tools/git-shim/**", "tools/run-git-test.sh", "tools/apply-git-test-patches.mbtx", "tools/select-git-tests.sh", "tools/flaker-run-git-compat-tests.mjs"]
 select = ["third_party/git/t/*.sh"]
 reason = "infrastructure"
 

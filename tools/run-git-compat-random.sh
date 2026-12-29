@@ -133,7 +133,7 @@ set +e
 (
   set -euo pipefail
   cd "$root_dir"
-  tools/apply-git-test-patches.sh
+  moon run tools/apply-git-test-patches.mbtx
   moon update
   moon build --target native
 
